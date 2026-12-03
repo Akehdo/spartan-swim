@@ -1,10 +1,10 @@
 import { defaultSettings, normalizeSettings, defaultSchedule, defaultCoaches, normalizeCoaches, dayLabels, dayNames, availableGroups, groupLabel, normalizeSchedule } from './data.js';
-import { apiRequest, validEndpoint } from './api.js';
+import { apiRequest, endpointFromConfig } from './api.js';
 import { initMotion } from './motion.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
-const state = { settings: { ...defaultSettings }, schedule: defaultSchedule, coaches: defaultCoaches, hasRemoteCoaches: false, initializing: true, audience: 'children', endpoint: '', busy: false, requestId: '', fingerprint: '', hasSucceeded: false };
+const state = { settings: { ...defaultSettings }, schedule: defaultSchedule, coaches: defaultCoaches, hasRemoteCoaches: false, bookingCoach: '', initializing: true, audience: 'children', endpoint: '', busy: false, requestId: '', fingerprint: '', hasSucceeded: false };
 const booking = $('#booking-dialog');
 const form = $('#booking-form');
 const submit = $('#booking-submit');
@@ -110,71 +110,103 @@ function renderCoaches() {
     card.append(visual, body);
     grid.append(card);
   });
-  updateCoachOptions();
   motion?.refresh();
 }
 
-function updateCoachOptions() {
-  const select = $('#booking-coach');
-  const selected = select.value;
-  select.replaceChildren();
-  const any = make('option', '', 'Помогите выбрать');
-  any.value = '';
-  select.append(any);
-  state.coaches.filter(coach => coach.active).forEach(coach => {
-    const option = make('option', '', `${coach.name}${coach.senior ? ' · старший тренер' : ''}`);
-    option.value = coach.id;
-    select.append(option);
-  });
-  select.value = state.coaches.some(coach => coach.active && coach.id === selected) ? selected : '';
-  const supported = state.hasRemoteCoaches || (!state.endpoint && !state.initializing);
-  select.closest('.form-field').hidden = !supported;
-  select.disabled = !supported;
-  if (!supported) select.value = '';
-  $('#senior-book').firstChild.textContent = supported ? 'Записаться к тренеру ' : 'Записаться на тренировку ';
+const coachOf = group => state.coaches.find(coach => coach.id === group?.coachId) || null;
+const shortName = coach => {
+  // «Раскулов Эрик Рустамович» → «Эрик Рустамович»; «Медхат Даиров» остаётся как есть.
+  const parts = coach.name.split(/\s+/);
+  return parts.length === 3 ? `${parts[1]} ${parts[2]}` : coach.name;
+};
+
+/** Группы аудитории по тренерам: [{ coach, groups }], тренеры в порядке карточек команды. */
+function groupsByCoach(groups) {
+  const order = new Map(state.coaches.map((coach, index) => [coach.id, index]));
+  const map = new Map();
+  for (const group of groups) {
+    const key = coachOf(group)?.id || '';
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(group);
+  }
+  return [...map.entries()]
+    .sort(([a], [b]) => (order.get(a) ?? 99) - (order.get(b) ?? 99))
+    .map(([id, list]) => ({ coach: state.coaches.find(coach => coach.id === id) || null, groups: list }));
 }
 
+/** Под выбором группы показываем тренера: он закреплён за группой и не выбирается отдельно. */
+function updateCoachNote() {
+  const note = $('#booking-coach-note');
+  const group = state.schedule.find(item => item.id === $('#booking-group').value);
+  const coach = coachOf(group);
+  note.replaceChildren();
+  if (coach) note.append(icon('person'), document.createTextNode(` Тренер: ${shortName(coach)}`));
+  note.hidden = !coach;
+}
+
+function slotButton(group) {
+  const isMaster = group.level === 'master';
+  const button = make('button', 'time-slot');
+  button.type = 'button';
+  button.disabled = isMaster || !group.active;
+  const coach = coachOf(group);
+  button.setAttribute('aria-label', `${groupLabel(group)}${coach ? `, тренер ${shortName(coach)}` : ''}${isMaster ? ', Мастер — набор новичков закрыт' : !group.active ? ', набор закрыт' : ', записаться'}`);
+  const time = make('span', 'slot-time');
+  time.append(document.createTextNode(group.start), make('span', 'time-dash', '—'), document.createTextNode(group.end));
+  const meta = make('span', 'slot-meta');
+  if (isMaster) {
+    meta.append(make('span', 'master-badge', 'МАСТЕР'), icon('lock'));
+    button.title = 'Действующая группа. Набор новичков не ведётся.';
+  } else if (!group.active) meta.append(make('span', '', 'Набор закрыт'), icon('lock'));
+  else {
+    if (group.level === 'individual') meta.append(make('span', 'master-badge', 'ИНДИВИДУАЛЬНО'));
+    meta.append(icon('diagonal'));
+    button.addEventListener('click', () => openBooking(state.audience, group.id));
+  }
+  button.append(time, meta);
+  return button;
+}
+
+/** Расписание по тренерам: карточка тренера → дни → время. */
 function renderSchedule() {
   const panel = $('#schedule-panel');
   panel.setAttribute('aria-labelledby', `tab-${state.audience}`);
   panel.replaceChildren();
   const visible = state.schedule.filter(group => group.audience === state.audience);
-  const dayGroups = new Map();
-  for (const group of visible) {
-    const key = group.days.join(',');
-    if (!dayGroups.has(key)) dayGroups.set(key, []);
-    dayGroups.get(key).push(group);
-  }
-  if (!dayGroups.size) panel.append(make('p', 'empty-schedule', 'Новые группы скоро появятся. Напишите тренеру, чтобы подобрать время.'));
-  for (const groups of dayGroups.values()) {
+  if (!visible.length) panel.append(make('p', 'empty-schedule', 'Новые группы скоро появятся. Напишите тренеру, чтобы подобрать время.'));
+  for (const { coach, groups } of groupsByCoach(visible)) {
     const card = make('article', 'schedule-card');
-    const header = make('div', 'schedule-card-header');
-    const days = make('h3', 'day-chip-group');
-    days.setAttribute('aria-label', groups[0].days.map(day => dayNames[day]).join(', '));
-    groups[0].days.forEach(day => days.append(make('span', 'day-chip', dayLabels[day])));
-    header.append(days);
-    const slots = make('div', 'schedule-slots');
-    for (const group of groups.toSorted((a, b) => a.start.localeCompare(b.start))) {
-      const isMaster = group.level === 'master';
-      const button = make('button', 'time-slot');
-      button.type = 'button';
-      button.disabled = isMaster || !group.active;
-      button.setAttribute('aria-label', `${groupLabel(group)}${isMaster ? ', Мастер — набор новичков закрыт' : !group.active ? ', набор закрыт' : ', записаться'}`);
-      const time = make('span', 'slot-time');
-      time.append(document.createTextNode(group.start), make('span', 'time-dash', '—'), document.createTextNode(group.end));
-      const meta = make('span', 'slot-meta');
-      if (isMaster) {
-        meta.append(make('span', 'master-badge', 'МАСТЕР'), icon('lock'));
-        button.title = 'Действующая группа. Набор новичков не ведётся.';
-      } else if (!group.active) meta.append(make('span', '', 'Набор закрыт'), icon('lock'));
-      else {
-        meta.append(icon('diagonal'));
-        button.addEventListener('click', () => openBooking(state.audience, group.id));
-      }
-      button.append(time, meta);
-      slots.append(button);
+    if (coach) {
+      const header = make('div', 'schedule-coach');
+      const photo = make('img', 'schedule-coach-photo');
+      photo.src = coach.image;
+      photo.alt = '';
+      photo.width = 56;
+      photo.height = 56;
+      photo.loading = 'lazy';
+      const title = make('div');
+      title.append(make('p', 'schedule-coach-role', coach.role), make('h3', 'schedule-coach-name', shortName(coach)));
+      header.append(photo, title);
+      card.append(header);
     }
-    card.append(header, slots);
+    const dayGroups = new Map();
+    for (const group of groups) {
+      const key = group.days.join(',');
+      if (!dayGroups.has(key)) dayGroups.set(key, []);
+      dayGroups.get(key).push(group);
+    }
+    for (const list of dayGroups.values()) {
+      const block = make('div', 'schedule-day-block');
+      const days = make(coach ? 'h4' : 'h3', 'day-chip-group');
+      days.setAttribute('aria-label', list[0].days.map(day => dayNames[day]).join(', '));
+      list[0].days.forEach(day => days.append(make('span', 'day-chip', dayLabels[day])));
+      const header = make('div', 'schedule-card-header');
+      header.append(days);
+      const slots = make('div', 'schedule-slots');
+      list.toSorted((a, b) => a.start.localeCompare(b.start)).forEach(group => slots.append(slotButton(group)));
+      block.append(header, slots);
+      card.append(block);
+    }
     panel.append(card);
   }
   motion?.refresh(panel);
@@ -191,7 +223,7 @@ function setAudience(audience, focusTab = false) {
   renderSchedule();
 }
 
-function updateFormAudience(audience, groupId = '') {
+function updateFormAudience(audience, groupId = '', coachId = state.bookingCoach) {
   form.elements.audience.value = audience;
   $('#name-label').textContent = audience === 'children' ? 'Имя родителя' : 'Ваше имя';
   $('#child-fields').hidden = audience !== 'children';
@@ -207,12 +239,20 @@ function updateFormAudience(audience, groupId = '') {
   empty.value = '';
   empty.disabled = true;
   select.append(empty);
-  availableGroups(state.schedule, audience).forEach(group => {
-    const option = make('option', '', groupLabel(group));
-    option.value = group.id;
-    select.append(option);
-  });
+  // Запись «к тренеру» показывает только его группы; иначе — все группы, по тренерам.
+  let groups = availableGroups(state.schedule, audience);
+  if (coachId && groups.some(group => group.coachId === coachId)) groups = groups.filter(group => group.coachId === coachId);
+  for (const { coach, groups: list } of groupsByCoach(groups)) {
+    const parent = coach ? make('optgroup') : select;
+    if (coach) { parent.label = `Тренер: ${shortName(coach)}`; select.append(parent); }
+    list.toSorted((a, b) => a.days[0].localeCompare(b.days[0]) || a.start.localeCompare(b.start)).forEach(group => {
+      const option = make('option', '', `${groupLabel(group)}${group.level === 'individual' ? ' · индивидуально' : ''}`);
+      option.value = group.id;
+      parent.append(option);
+    });
+  }
   select.value = [...select.options].some(option => option.value === groupId) ? groupId : '';
+  updateCoachNote();
 }
 
 function showMessage(text) {
@@ -242,9 +282,12 @@ function openBooking(audience = state.audience, groupId = '', coachId = '') {
   }
   $('#booking-content').hidden = false;
   $('#booking-success').hidden = true;
-  updateFormAudience(audience || state.audience, groupId);
-  updateCoachOptions();
-  $('#booking-coach').value = !$('#booking-coach').disabled && state.coaches.some(coach => coach.active && coach.id === coachId) ? coachId : '';
+  // Кнопка тренера: если у него нет групп в этой аудитории, переключаем на ту, где есть.
+  const coachGroups = availableGroups(state.schedule, 'children').concat(availableGroups(state.schedule, 'adults')).filter(group => coachId && group.coachId === coachId);
+  state.bookingCoach = coachGroups.length ? coachId : '';
+  let targetAudience = audience || state.audience;
+  if (!groupId && coachGroups.length && !coachGroups.some(group => group.audience === targetAudience)) targetAudience = coachGroups[0].audience;
+  updateFormAudience(targetAudience, groupId);
   showMessage(state.initializing ? 'Загружаем актуальное расписание…' : '');
   restoreWhatsapp();
   closeMenu();
@@ -270,6 +313,7 @@ $$('[data-audience]').forEach(tab => {
   });
 });
 form.elements.audience.forEach(input => input.addEventListener('change', () => { updateFormAudience(input.value); showMessage(''); restoreWhatsapp(); }));
+$('#booking-group').addEventListener('change', updateCoachNote);
 form.addEventListener('input', () => {
   if (!state.busy) { showMessage(''); restoreWhatsapp(); }
 });
@@ -287,7 +331,7 @@ function whatsappMessage(payload, audience, group) {
     ...(audience === 'children' ? [`Ребёнок: ${payload.participantName}, возраст: ${payload.age}`] : []),
     `Опыт: ${payload.experience === 'beginner' ? 'с нуля' : 'есть опыт'}`,
     `Группа: ${groupLabel(group)}`,
-    `Предпочитаемый тренер: ${state.coaches.find(coach => coach.id === payload.coachId)?.name || 'помогите выбрать'}`,
+    `Тренер: ${coachOf(group) ? shortName(coachOf(group)) : 'по расписанию группы'}`,
   ].join('\n');
 }
 
@@ -299,7 +343,7 @@ form.addEventListener('submit', async event => {
   const group = availableGroups(state.schedule, audience).find(group => group.id === data.get('groupId'));
   if (!group) { showMessage('Выберите доступную группу. В группы «Мастер» набор не ведётся.'); return; }
   const payload = {
-    action: 'register', groupId: group.id, coachId: String(data.get('coachId') || ''),
+    action: 'register', groupId: group.id,
     name: String(data.get('name')).trim(),
     phone: String(data.get('phone')).trim(),
     participantName: audience === 'children' ? String(data.get('participantName')).trim() : String(data.get('name')).trim(),
@@ -348,7 +392,6 @@ form.addEventListener('submit', async event => {
     state.busy = false;
     [...form.elements].forEach(el => { el.disabled = false; });
     for (const name of ['participantName', 'age']) form.elements[name].disabled = audience !== 'children';
-    updateCoachOptions();
     submit.removeAttribute('aria-busy');
     form.removeAttribute('aria-busy');
     submit.replaceChildren(document.createTextNode(submitLabel + ' '), icon('diagonal'));
@@ -389,9 +432,10 @@ async function bootstrap() {
     const response = await fetch('/site-config.json', { cache: 'no-store' });
     if (!response.ok) throw new Error('Config not found');
     const config = await response.json();
-    if (!config.appsScriptUrl) return;
-    if (!validEndpoint(config.appsScriptUrl)) throw new Error('Invalid endpoint');
-    state.endpoint = config.appsScriptUrl;
+    if (!config.apiUrl && !config.appsScriptUrl) return;
+    // Сервер CRM (Postgres) отдаёт apiUrl; статический хостинг — адрес Apps Script.
+    state.endpoint = endpointFromConfig(config);
+    if (!state.endpoint) throw new Error('Invalid endpoint');
     const data = await apiRequest(state.endpoint, null, { signal: AbortSignal.timeout(15000) });
     const schedule = normalizeSchedule(data.schedule);
     let coaches = defaultCoaches;
@@ -414,7 +458,7 @@ async function bootstrap() {
     $('#schedule-status').hidden = false;
   } finally {
     state.initializing = false;
-    if (!state.busy) { submit.disabled = false; updateCoachOptions(); }
+    if (!state.busy) submit.disabled = false;
   }
 }
 

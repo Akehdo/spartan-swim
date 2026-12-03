@@ -7,3 +7,4 @@ dist/
 .sites-checkout/
 *.zip
 artifacts/
+backups/

@@ -68,21 +68,32 @@ function validCoachImage(value) {
   } catch { return false; }
 }
 
-function groups(audience, key, days, times) {
-  return times.map(([start, level = 'all']) => ({
-    id: `${audience}-${key}-${start.replace(':', '')}`,
-    audience, days, start,
-    end: `${String(Number(start.slice(0, 2)) + 1).padStart(2, '0')}:00`,
-    level, active: true,
+const DAY_SETS = { mwf: ['mon', 'wed', 'fri'], tts: ['tue', 'thu', 'sat'], tt: ['tue', 'thu'] };
+
+/** Группы одного тренера: [начало, конец = +1 час, уровень]. Тренер закреплён за группой. */
+function groups(coachId, audience, key, times) {
+  return times.map(([start, end, level = 'all']) => ({
+    id: `${coachId}-${audience}-${key}-${start.replace(':', '')}`,
+    audience, days: DAY_SETS[key], start,
+    end: end || `${String(Number(start.slice(0, 2)) + 1).padStart(2, '0')}:${start.slice(3)}`,
+    level, active: true, coachId,
   }));
 }
 
+/** Расписание по тренерам (декабрь 2026). Медхат — старший тренер, своих групп не ведёт. */
 export const defaultSchedule = [
-  ...groups('children', 'mwf', ['mon', 'wed', 'fri'], [['08:00'], ['15:00'], ['19:00'], ['20:00']]),
-  ...groups('children', 'tts', ['tue', 'thu', 'sat'], [['08:00'], ['16:00'], ['19:00'], ['20:00']]),
-  ...groups('adults', 'mwf', ['mon', 'wed', 'fri'], [['08:00'], ['12:00'], ['13:00', 'master'], ['19:00', 'master'], ['21:00']]),
-  ...groups('adults', 'tt', ['tue', 'thu'], [['08:00'], ['12:00']]),
+  ...groups('erik', 'children', 'mwf', [['08:00'], ['19:00'], ['20:00']]),
+  ...groups('erik', 'children', 'tts', [['16:00'], ['19:00'], ['20:00']]),
+  ...groups('erik', 'adults', 'mwf', [['08:00'], ['21:00']]),
+  ...groups('konstantin', 'children', 'tts', [['11:00'], ['18:00']]),
+  ...groups('konstantin', 'adults', 'mwf', [['12:00'], ['13:00', '13:45', 'individual']]),
+  ...groups('konstantin', 'adults', 'tt', [['12:00'], ['20:00'], ['21:00']]),
+  // Дни у Андрея Андреевича не указаны — уточнить и поправить в CRM → Группы.
+  ...groups('andrey', 'children', 'mwf', [['15:00']]),
+  ...groups('andrey', 'adults', 'mwf', [['15:00']]),
 ];
+
+export const LEVELS = ['all', 'master', 'individual'];
 
 export const dayLabels = { mon: 'Пн', tue: 'Вт', wed: 'Ср', thu: 'Чт', fri: 'Пт', sat: 'Сб', sun: 'Вс' };
 export const dayNames = { mon: 'Понедельник', tue: 'Вторник', wed: 'Среда', thu: 'Четверг', fri: 'Пятница', sat: 'Суббота', sun: 'Воскресенье' };
@@ -104,8 +115,9 @@ export function normalizeSchedule(input) {
       !group.days.length || group.days.some(day => !Object.hasOwn(dayLabels, day)) ||
       !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(group.start) ||
       !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(group.end) ||
-      group.end <= group.start || !['all', 'master'].includes(group.level) ||
-      typeof group.active !== 'boolean') throw new Error('Некорректное расписание');
+      group.end <= group.start || !LEVELS.includes(group.level) ||
+      typeof group.active !== 'boolean' ||
+      (group.coachId !== undefined && group.coachId !== null && !/^[a-zA-Z0-9_-]{1,80}$/.test(group.coachId))) throw new Error('Некорректное расписание');
     ids.add(group.id);
     return { ...group, days: [...new Set(group.days)] };
   });

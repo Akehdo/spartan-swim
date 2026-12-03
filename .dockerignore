@@ -1,0 +1,15 @@
+.git
+.claude
+.openai
+node_modules
+dist
+backups
+artifacts
+.env
+.env.*
+tests
+docs
+google-apps-script
+*.md
+docker-compose*.yml
+Caddyfile

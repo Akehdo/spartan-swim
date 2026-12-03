@@ -1,0 +1,73 @@
+# Всё приложение: docker compose up -d --build
+#   Сайт: http://127.0.0.1:4180/   CRM: http://127.0.0.1:4180/crm
+# На VPS добавьте HTTPS: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+name: spartan-swim
+
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: spartan-swim-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: spartan
+      POSTGRES_USER: spartan
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-spartan_local}
+      TZ: Asia/Almaty
+    ports:
+      # Только для локальной разработки и тестов (npm test). В prod-файле порт закрыт.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - spartan-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U spartan -d spartan"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    image: spartan-swim-app
+    container_name: spartan-swim-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://spartan:${POSTGRES_PASSWORD:-spartan_local}@db:5432/spartan
+      HOST: 0.0.0.0
+      PORT: 4180
+      TZ: Asia/Almaty
+    ports:
+      - "127.0.0.1:4180:4180"
+
+  # Ежедневная копия базы в ./backups, хранятся 30 последних.
+  backup:
+    image: postgres:17-alpine
+    container_name: spartan-swim-backup
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: spartan
+      PGDATABASE: spartan
+      PGPASSWORD: ${POSTGRES_PASSWORD:-spartan_local}
+      TZ: Asia/Almaty
+    volumes:
+      - ./backups:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          file="/backups/spartan-$$(date +%Y-%m-%d-%H%M).sql"
+          if pg_dump --clean --if-exists > "$$file.tmp"; then mv "$$file.tmp" "$$file"; echo "backup: $$file"; else rm -f "$$file.tmp"; echo "backup failed"; fi
+          ls -1t /backups/spartan-*.sql 2>/dev/null | tail -n +31 | xargs -r rm -f
+          sleep 86400
+        done
+
+volumes:
+  spartan-db:
