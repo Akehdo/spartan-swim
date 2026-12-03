@@ -2,6 +2,7 @@ import { createApp } from './app.mjs';
 import { pool } from './db.mjs';
 import { seed } from './seed.mjs';
 import { retryNotifications } from './telegram.mjs';
+import { cleanupLimits } from './limits.mjs';
 
 const port = Number(process.env.PORT || 4180);
 // В Docker слушаем все интерфейсы контейнера; наружу порт открывает только compose.
@@ -29,8 +30,11 @@ server.listen(port, host, () => {
   console.log(`CRM:  http://${host}:${port}/crm`);
 });
 
-// Повтор недоставленных уведомлений Telegram раз в 5 минут.
-const retry = setInterval(() => retryNotifications().catch(error => console.error('[telegram]', error.message)), 5 * 60 * 1000);
+// Раз в 5 минут: повтор недоставленных уведомлений Telegram и очистка старых лимитов и сессий.
+const retry = setInterval(() => {
+  retryNotifications().catch(error => console.error('[telegram]', error.message));
+  cleanupLimits().catch(error => console.error('[limits]', error.message));
+}, 5 * 60 * 1000);
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {

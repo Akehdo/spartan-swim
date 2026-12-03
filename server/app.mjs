@@ -22,6 +22,8 @@ function staticFile(pathname) {
   return null;
 }
 
+const OLD_ORIGIN = 'https://medhat-swim-astana.snowy-bull-0669.chatgpt.site';
+
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'same-origin',
@@ -78,9 +80,19 @@ export function createApp() {
     const absolute = path.resolve(root, file);
     if (!absolute.startsWith(root + path.sep)) { res.writeHead(404).end(); return; }
     try {
-      if (!(await stat(absolute)).isFile()) throw new Error();
-      res.writeHead(200, { 'Content-Type': mime[path.extname(absolute)] || 'application/octet-stream', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
-      res.end(req.method === 'HEAD' ? undefined : await readFile(absolute));
+      const info = await stat(absolute);
+      if (!info.isFile()) throw new Error();
+      const ext = path.extname(absolute);
+      // Фото и шрифты кэшируются на неделю; HTML/CSS/JS — с проверкой изменений (304), чтобы обновления сайта приходили сразу.
+      const lastModified = new Date(Math.floor(info.mtimeMs / 1000) * 1000).toUTCString();
+      const headers = { 'Content-Type': mime[ext] || 'application/octet-stream', 'Last-Modified': lastModified, ...SECURITY_HEADERS,
+        'Cache-Control': /^\/(?:images|fonts)\//.test(pathname) || pathname === '/favicon.svg' ? 'public, max-age=604800' : 'no-cache' };
+      if (req.headers['if-modified-since'] === lastModified) { res.writeHead(304, headers).end(); return; }
+      let body = req.method === 'HEAD' ? undefined : await readFile(absolute);
+      // На VPS ссылки canonical и og:url указывают на свой домен, а не на прежний адрес хостинга.
+      if (body && ext === '.html' && process.env.DOMAIN) body = body.toString('utf8').replaceAll(OLD_ORIGIN, `https://${process.env.DOMAIN}`);
+      res.writeHead(200, headers);
+      res.end(body);
     } catch { res.writeHead(404, SECURITY_HEADERS).end('Not found'); }
   });
 }

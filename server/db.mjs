@@ -13,7 +13,8 @@ pg.types.setTypeParser(1700, value => Number(value));
 
 export function createPool(connectionString = process.env.DATABASE_URL) {
   if (!connectionString) throw new Error('DATABASE_URL не задан. Скопируйте .env.example в .env.');
-  return new pg.Pool({ connectionString, max: 10 });
+  // current_date и сроки абонементов считаются по Кокшетау, независимо от настроек сервера БД.
+  return new pg.Pool({ connectionString, max: 10, options: '-c timezone=Asia/Almaty' });
 }
 
 export const pool = createPool();

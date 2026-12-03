@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
 import { one, query, tx } from './db.mjs';
 import { fail } from './http.mjs';
+import { clientIp, limit } from './limits.mjs';
 import { notifyEvent, notifyLead } from './telegram.mjs';
 import * as v from './validate.mjs';
 import { ageGroupFor, ageOnDate, distanceGroups, leonidasCup, registrationOpen } from '../src/events-data.js';
@@ -21,14 +21,11 @@ export async function bootstrap() {
 }
 
 async function throttle(client, phoneValue, scope) {
-  const key = `${scope}:${createHash('sha256').update(phoneValue.replace(/\D/g, '')).digest('base64url')}`;
-  const row = await one(`INSERT INTO rate_limits(key, count, expires_at) VALUES ($1, 1, now() + interval '1 hour')
-    ON CONFLICT (key) DO UPDATE SET
-      count = CASE WHEN rate_limits.expires_at < now() THEN 1 ELSE rate_limits.count + 1 END,
-      expires_at = CASE WHEN rate_limits.expires_at < now() THEN now() + interval '1 hour' ELSE rate_limits.expires_at END
-    RETURNING count`, [key], client);
-  if (row.count > 6) fail(429, 'RATE_LIMIT', 'Вы уже отправили несколько заявок. Пожалуйста, подождите или свяжитесь с тренером.');
+  await limit(scope, phoneValue.replace(/\D/g, ''), 6, 60, 'Вы уже отправили несколько заявок. Пожалуйста, подождите или свяжитесь с тренером.', client);
 }
+
+/** Общий лимит с одного IP: защита от спама с разными телефонами. */
+const ipLimit = req => limit('ip-public', clientIp(req), 20, 60, 'С вашего подключения отправлено слишком много заявок. Попробуйте через час или напишите нам в WhatsApp.');
 
 function requestId(value) {
   const id = v.text(value, 80, { field: 'Запрос' });
@@ -110,6 +107,6 @@ export async function registerEvent(input, { now = new Date(), notify = notifyEv
 
 export function mountPublic(router) {
   router.get('/api/public/bootstrap', async () => bootstrap());
-  router.post('/api/public/register', async req => register(req.body));
-  router.post('/api/public/event-register', async req => registerEvent(req.body));
+  router.post('/api/public/register', async req => { await ipLimit(req); return register(req.body); });
+  router.post('/api/public/event-register', async req => { await ipLimit(req); return registerEvent(req.body); });
 }

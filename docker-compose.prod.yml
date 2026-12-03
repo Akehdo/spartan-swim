@@ -1,18 +1,33 @@
 # VPS: HTTPS через Caddy (сертификат Let's Encrypt выпускается сам).
-# В .env задайте DOMAIN, POSTGRES_PASSWORD, OWNER_PASSWORD.
+# В .env обязательно задайте DOMAIN, POSTGRES_PASSWORD и OWNER_PASSWORD.
 services:
   db:
     ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env}
 
   app:
     ports: !reset []
     environment:
+      DATABASE_URL: postgres://spartan:${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env}@db:5432/spartan
       COOKIE_SECURE: "true"
+      # IP посетителя берётся из заголовка Caddy — для лимитов входа и заявок.
+      TRUST_PROXY: "true"
+      DOMAIN: ${DOMAIN:?Укажите DOMAIN в .env}
+
+  backup:
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env}
 
   caddy:
     image: caddy:2-alpine
     container_name: spartan-swim-caddy
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     depends_on:
       - app
     environment:

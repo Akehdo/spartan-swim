@@ -4,6 +4,7 @@ import { fail } from './http.mjs';
 import { PUBLIC_SETTING_KEYS } from './public-api.mjs';
 import * as v from './validate.mjs';
 import { toCsv, parseCsv } from './csv.mjs';
+import { clientIp, current, hit, reset } from './limits.mjs';
 
 const PAYMENT_STATUSES = ['paid', 'pending', 'debt', 'trial', 'free'];
 const PARTICIPANT_STATUSES = ['active', 'paused', 'left'];
@@ -244,7 +245,16 @@ async function markAttendance(user, participantId, body) {
     const groupId = body.group_id || participant.group_id || null;
     if (body.group_id && body.group_id !== participant.group_id) await accessibleGroup(client, user, body.group_id);
     if (participant.status === 'left') fail(409, 'PARTICIPANT_LEFT', 'Участник в архиве («Ушёл»). Верните статус «Активен», чтобы отметить посещение.');
-    const balance = await one('SELECT * FROM participant_balance WHERE participant_id = $1', [participant.id], client);
+    // Списываем с абонемента, действовавшего в день тренировки: отметка задним числом после
+    // продления уходит в старый абонемент, а не в новый.
+    const balance = await one(`SELECT s.id AS subscription_id, s.ends_on,
+        (s.lessons_total + coalesce((SELECT sum(delta) FROM adjustments WHERE subscription_id = s.id AND kind = 'lessons'), 0)
+        - (SELECT count(*) FROM attendance WHERE subscription_id = s.id AND cancelled_at IS NULL)
+        - coalesce((SELECT sum(delta) FROM adjustments WHERE subscription_id = s.id AND kind = 'used'), 0))::int AS lessons_left
+      FROM subscriptions s WHERE s.participant_id = $1
+      -- Начавшийся к дате тренировки — самый поздний; если дата раньше всех абонементов (дозапись
+      -- прошлых занятий после переноса базы) — самый первый.
+      ORDER BY (s.starts_on <= $2) DESC, CASE WHEN s.starts_on <= $2 THEN s.starts_on END DESC, s.starts_on, s.id DESC LIMIT 1`, [participant.id, sessionDate], client);
     const subscriptionId = balance?.subscription_id ?? null;
     const confirm = body.confirm === true;
 
@@ -618,12 +628,20 @@ export function mountCrm(router) {
   router.post('/api/crm/login', async (req, res) => {
     const login = v.text(req.body.login ?? '', 40, { field: 'Логин' }).toLowerCase();
     const password = typeof req.body.password === 'string' ? req.body.password.slice(0, 200) : '';
+    // Подбор пароля: 10 ошибок на логин или 30 с одного IP за 15 минут — пауза.
+    const ip = clientIp(req);
+    if (await current('login-fail', login) >= 10 || await current('login-fail-ip', ip) >= 30) {
+      fail(429, 'TOO_MANY_ATTEMPTS', 'Слишком много неудачных попыток входа. Подождите 15 минут.');
+    }
     const user = await one('SELECT * FROM users WHERE login = $1 AND active', [login]);
     // Одинаковый ответ для неизвестного логина и неверного пароля.
     if (!user || !await verifyPassword(password, user.password_hash)) {
+      await hit('login-fail', login, 15);
+      await hit('login-fail-ip', ip, 15);
       await new Promise(resolve => setTimeout(resolve, 400));
       fail(401, 'BAD_LOGIN', 'Неверный логин или пароль.');
     }
+    await reset('login-fail', login);
     res.setHeader('Set-Cookie', await createSession(user.id));
     return { ok: true, user: userPublic(user) };
   });

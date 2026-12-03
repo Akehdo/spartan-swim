@@ -205,3 +205,55 @@ test('CSV import creates participants with lessons already used', { skip }, asyn
   const { participants } = (await owner('/participants?q=Сидоров')).data;
   assert.deepEqual([participants[0].birth_date, participants[0].phone, participants[0].lessons_left], ['2014-03-05', '+7 707 555 66 77', 7]);
 });
+
+test('Google Sheets export moves texts, leads and tournament entries once, without new Telegram sends', { skip }, async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const path = await import('node:path');
+  const { importSheets } = await import('../server/import-sheets.mjs');
+  const dir = mkdtempSync(path.join(tmpdir(), 'sheets-'));
+  writeFileSync(path.join(dir, 'settings.csv'), 'key,value\nchildrenPrice,"16 000 ₸ / 8 занятий"\nunknownKey,x\n');
+  writeFileSync(path.join(dir, 'leads.csv'), [
+    'createdAt,requestId,registrationId,name,phone,participantName,age,experience,groupId,groupDescription,consent,telegramStatus,telegramAttempts,coachId,coachName',
+    '2026-11-20T10:00:00.000Z,sheet-req-0001,6f1c2c84-1b0a-4a55-9a3e-1f2b3c4d5e6f,Айгуль,\'+7 701 111 22 33,Дамир,9,beginner,children-mwf-0800,Дети · ПН СР ПТ · 08:00–09:00,TRUE,sent,1,erik,Раскулов Эрик Рустамович',
+  ].join('\n'));
+  writeFileSync(path.join(dir, 'events.csv'), [
+    'createdAt,requestId,registrationId,eventId,eventTitle,name,gender,birthDate,ageOnEventDay,ageGroup,phone,distances,consent,telegramStatus,telegramAttempts',
+    '2026-11-25T08:00:00.000Z,sheet-ev-0001,,leonidas-2027,LEONIDAS SWIM CUP 2027,Смирнов Олег,М,1985-06-01,41,40–49,87019998877,50 м вольный стиль; Эстафета 4×50 комплекс,TRUE,sent,1',
+  ].join('\n'));
+  const first = await importSheets(dir);
+  assert.deepEqual([first.settings, first.leads, first.events], [1, 1, 1]);
+  const again = await importSheets(dir);
+  assert.deepEqual([again.leads, again.leadsSkipped, again.events, again.eventsSkipped], [0, 1, 0, 1]);
+  const lead = (await pool.query("SELECT * FROM leads WHERE request_id = 'sheet-req-0001'")).rows[0];
+  assert.equal(lead.phone, '+7 701 111 22 33');
+  assert.equal(lead.telegram_status, 'imported');
+  assert.equal(lead.group_id, null, 'старой группы нет — остаётся текстовое описание');
+  assert.equal(lead.group_description, 'Дети · ПН СР ПТ · 08:00–09:00');
+  const entry = (await pool.query("SELECT * FROM event_registrations WHERE request_id = 'sheet-ev-0001'")).rows[0];
+  assert.deepEqual(entry.distances, ['free50', 'relayIm']);
+  assert.deepEqual([entry.gender, entry.phone, entry.age_on_event_day], ['male', '+7 701 999 88 77', 41]);
+  const site = await fetch(`${base}/api/public/bootstrap`).then(r => r.json());
+  assert.equal(site.settings.childrenPrice, '16 000 ₸ / 8 занятий');
+});
+
+test('login is paused after repeated wrong passwords', { skip }, async () => {
+  const attempt = password => fetch(`${base}/api/crm/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: 'brute', password }) });
+  for (let i = 0; i < 10; i++) assert.equal((await attempt('wrong-pass')).status, 401);
+  assert.equal((await attempt('wrong-pass')).status, 429);
+});
+
+test('renewal: future-dated subscription is not current yet; a backdated visit is charged to the old one', { skip }, async () => {
+  const owner = await session('owner', 'owner-test-pass');
+  const p = (await owner('/participants', { method: 'POST', body: { full_name: 'Продление Тест', group_id: 'erik-adults-mwf-2100', subscription: { lessons_total: 8, starts_on: shift(-20) } } })).data.participant;
+  await owner(`/participants/${p.id}/attend`, { method: 'POST', body: { date: shift(-10) } });
+  const future = (await owner(`/participants/${p.id}/subscriptions`, { method: 'POST', body: { lessons_total: 12, starts_on: shift(5) } })).data.participant;
+  assert.deepEqual([future.lessons_total, future.lessons_left], [8, 7], 'будущий абонемент ещё не текущий');
+  const renewed = (await owner(`/participants/${p.id}/subscriptions`, { method: 'POST', body: { lessons_total: 12, starts_on: today() } })).data.participant;
+  assert.deepEqual([renewed.lessons_total, renewed.lessons_left], [12, 12]);
+  await owner(`/participants/${p.id}/attend`, { method: 'POST', body: { date: shift(-3) } });
+  const card = (await owner(`/participants/${p.id}`)).data;
+  const old = card.subscriptions.find(s => s.lessons_total === 8);
+  assert.equal(old.attended, 2, 'отметка задним числом ушла в старый абонемент');
+  assert.equal(card.participant.lessons_left, 12);
+});

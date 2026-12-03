@@ -260,7 +260,7 @@ async function eventList() {
       h('td', {}, h('b', {}, r.name), h('div', { class: 'muted small' }, `${fmtDate(r.birth_date)} · ${fmtDateTime(r.created_at)}`)),
       h('td', { class: 'small' }, `${r.gender === 'male' ? 'Мужчины' : 'Женщины'} · ${r.age_group}`),
       h('td', { class: 'small nowrap' }, r.phone),
-      h('td', { class: 'small' }, r.distances.map(distanceLabel).join('; ')),
+      h('td', { class: 'small' }, r.distances.map(d => distanceLabel(d) || d).join('; ')),
       h('td', {}, badge({ new: 'Новая', confirmed: 'Подтверждена', rejected: 'Отклонена' }[r.status], { new: 'warn', confirmed: 'ok', rejected: '' }[r.status])),
       h('td', { class: 'nowrap' }, r.status !== 'confirmed' && h('button', { class: 'btn btn-dark btn-sm', onclick: () => set(r, 'confirmed') }, 'Подтвердить'), ' ',
         r.status === 'new' && h('button', { class: 'btn btn-ghost btn-sm', onclick: () => set(r, 'rejected') }, 'Отклонить')))))));
