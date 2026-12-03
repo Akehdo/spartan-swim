@@ -1,0 +1,31 @@
+# VPS: HTTPS через Caddy (сертификат Let's Encrypt выпускается сам).
+# В .env задайте DOMAIN, POSTGRES_PASSWORD, OWNER_PASSWORD.
+services:
+  db:
+    ports: !reset []
+
+  app:
+    ports: !reset []
+    environment:
+      COOKIE_SECURE: "true"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: spartan-swim-caddy
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      DOMAIN: ${DOMAIN:?Укажите DOMAIN в .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:

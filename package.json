@@ -7,7 +7,23 @@
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build.mjs",
     "preview": "node scripts/dev.mjs --dist",
+    "up": "docker compose up -d --build --wait",
+    "down": "docker compose down",
+    "logs": "docker compose logs -f app",
+    "demo": "docker compose exec app node server/seed.mjs --demo",
+    "prod:up": "docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --wait",
+    "db:up": "docker compose up -d --wait db",
+    "db:seed": "node server/seed.mjs",
+    "db:demo": "node server/seed.mjs --demo",
+    "db:backup": "node scripts/backup.mjs",
+    "server": "node --watch-path=server --watch-path=src server/index.mjs",
+    "start": "node server/index.mjs",
     "test": "node --test tests/*.test.mjs"
   },
-  "engines": { "node": ">=20" }
+  "dependencies": {
+    "pg": "^8.16.3"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
 }

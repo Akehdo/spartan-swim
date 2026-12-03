@@ -1,5 +1,5 @@
 import { leonidasCup as event, distanceGroups, ageGroups, ageOnDate, ageGroupFor, distanceLabel, registrationOpen } from './events-data.js';
-import { apiRequest, validEndpoint } from './api.js';
+import { apiRequest, endpointFromConfig } from './api.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -231,7 +231,7 @@ if (!registrationOpen(event)) {
     const response = await fetch('/site-config.json', { cache: 'no-store' });
     if (response.ok) {
       const config = await response.json();
-      if (validEndpoint(config.appsScriptUrl)) state.endpoint = config.appsScriptUrl;
+      state.endpoint = endpointFromConfig(config);
     }
   } catch { /* Без конфигурации заявку можно отправить в WhatsApp. */ }
   state.ready = true;

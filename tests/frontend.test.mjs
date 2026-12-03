@@ -22,29 +22,32 @@ test('Settings use Kokshetau when missing or loaded from the previous Astana def
   assert.equal(Object.hasOwn(settings, 'ignored'), false);
 });
 
-test('All fifteen requested groups and their days match the brief', () => {
-  assert.equal(defaultSchedule.length, 15);
-  const children = defaultSchedule.filter(g => g.audience === 'children');
-  assert.equal(children.length, 8);
-  assert.deepEqual(children.filter(g => g.days.includes('mon')).map(g => g.start), ['08:00', '15:00', '19:00', '20:00']);
-  assert.deepEqual(children.filter(g => g.days.includes('sat')).map(g => g.start), ['08:00', '16:00', '19:00', '20:00']);
-  const adults = defaultSchedule.filter(g => g.audience === 'adults');
-  assert.deepEqual(adults.filter(g => g.days.includes('mon')).map(g => g.start), ['08:00', '12:00', '13:00', '19:00', '21:00']);
-  assert.deepEqual(adults.filter(g => g.days.includes('tue')).map(g => g.start), ['08:00', '12:00']);
-  assert.equal(adults.some(g => g.days.includes('sat')), false);
-  for (const group of defaultSchedule) assert.equal(Number(group.end.slice(0, 2)) - Number(group.start.slice(0, 2)), 1);
+test('Coach schedule from the brief: every group is bound to a coach, Erik/Konstantin/Andrey', () => {
+  assert.equal(defaultSchedule.length, 17);
+  assert.ok(defaultSchedule.every(g => ['erik', 'konstantin', 'andrey'].includes(g.coachId)));
+  const slots = (coach, audience, day) => defaultSchedule.filter(g => g.coachId === coach && g.audience === audience && g.days.includes(day)).map(g => `${g.start}-${g.end}`);
+  assert.deepEqual(slots('erik', 'children', 'mon'), ['08:00-09:00', '19:00-20:00', '20:00-21:00']);
+  assert.deepEqual(slots('erik', 'children', 'sat'), ['16:00-17:00', '19:00-20:00', '20:00-21:00']);
+  assert.deepEqual(slots('erik', 'adults', 'mon'), ['08:00-09:00', '21:00-22:00']);
+  assert.deepEqual(slots('konstantin', 'children', 'tue'), ['11:00-12:00', '18:00-19:00']);
+  assert.deepEqual(slots('konstantin', 'adults', 'mon'), ['12:00-13:00', '13:00-13:45']);
+  assert.deepEqual(slots('konstantin', 'adults', 'thu'), ['12:00-13:00', '20:00-21:00', '21:00-22:00']);
+  assert.equal(defaultSchedule.find(g => g.end === '13:45').level, 'individual');
+  assert.deepEqual(defaultSchedule.filter(g => g.coachId === 'andrey').map(g => `${g.audience} ${g.start}-${g.end}`), ['children 15:00-16:00', 'adults 15:00-16:00']);
+  assert.equal(new Set(defaultSchedule.map(g => g.id)).size, 17);
 });
 
-test('Master and closed groups cannot appear in the public signup selector', () => {
-  assert.equal(availableGroups(defaultSchedule, 'adults').length, 5);
-  assert.deepEqual(defaultSchedule.filter(g => g.level === 'master').map(g => g.start), ['13:00', '19:00']);
+test('Master and closed groups cannot appear in the public signup selector; individual can', () => {
+  assert.equal(availableGroups(defaultSchedule, 'adults').length, 8);
+  assert.ok(availableGroups(defaultSchedule, 'adults').some(g => g.level === 'individual'));
+  assert.equal(availableGroups([{ ...defaultSchedule[0], level: 'master' }], 'children').length, 0);
   assert.equal(availableGroups(defaultSchedule.map(g => ({ ...g, active: false })), 'children').length, 0);
 });
 
 test('Remote schedule validation rejects invalid or ambiguous data, accepts intentional empty schedule', () => {
   assert.deepEqual(normalizeSchedule(defaultSchedule), defaultSchedule);
   assert.deepEqual(normalizeSchedule([]), []);
-  for (const patch of [{ days: ['holiday'] }, { start: '25:00' }, { end: '07:00' }, { active: 'false' }, { level: 'unknown' }, { audience: 'everyone' }]) {
+  for (const patch of [{ days: ['holiday'] }, { start: '25:00' }, { end: '07:00' }, { active: 'false' }, { level: 'unknown' }, { audience: 'everyone' }, { coachId: '../x' }]) {
     assert.throws(() => normalizeSchedule([{ ...defaultSchedule[0], ...patch }]));
   }
   assert.throws(() => normalizeSchedule([defaultSchedule[0], defaultSchedule[0]]));

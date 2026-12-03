@@ -501,3 +501,20 @@ img { height: auto; }
   body { font-size: 16px; }
   .shell { max-width: 1480px; }
 }
+
+/* Расписание по тренерам: шапка тренера, затем блоки дней со временем. */
+.schedule-coach { display: flex; align-items: center; gap: 14px; padding-bottom: 18px; margin-bottom: 20px; border-bottom: 1px solid #e2e4e4; }
+.schedule-coach-photo { width: 56px; height: 56px; flex-shrink: 0; object-fit: cover; object-position: top; background: var(--paper); }
+.schedule-coach-role { color: var(--bronze); font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+.schedule-coach-name { margin-top: 3px; font-size: 24px; text-transform: uppercase; letter-spacing: .01em; }
+.schedule-day-block + .schedule-day-block { margin-top: 22px; }
+.schedule-day-block .schedule-card-header { margin-bottom: 12px; }
+.schedule-day-block h4 { margin: 0; }
+.form-coach { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--deep); font-size: 13px; font-weight: 700; }
+.form-coach .icon { width: 17px; height: 17px; color: var(--bronze); }
+@media (max-width: 700px) {
+  .schedule-coach { gap: 12px; padding-bottom: 14px; margin-bottom: 16px; }
+  .schedule-coach-photo { width: 48px; height: 48px; }
+  .schedule-coach-name { font-size: 20px; }
+  .schedule-day-block + .schedule-day-block { margin-top: 18px; }
+}
