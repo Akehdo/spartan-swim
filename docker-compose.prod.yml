@@ -1,4 +1,5 @@
-# VPS: HTTPS через Caddy (сертификат Let's Encrypt выпускается сам).
+# VPS: HTTPS через nginx на самом сервере (сертификат Let's Encrypt — certbot).
+# Node слушает только 127.0.0.1:4180, nginx проксирует туда. Настройка: deploy/setup-server.sh.
 # В .env обязательно задайте DOMAIN, POSTGRES_PASSWORD и OWNER_PASSWORD.
 services:
   db:
@@ -7,40 +8,14 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env}
 
   app:
-    ports: !reset []
+    # Порт 127.0.0.1:4180 из docker-compose.yml остаётся: снаружи он закрыт, его видит только nginx.
     environment:
       DATABASE_URL: postgres://spartan:${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env}@db:5432/spartan
       COOKIE_SECURE: "true"
-      # IP посетителя берётся из заголовка Caddy — для лимитов входа и заявок.
+      # IP посетителя берётся из заголовка X-Forwarded-For от nginx — для лимитов входа и заявок.
       TRUST_PROXY: "true"
       DOMAIN: ${DOMAIN:?Укажите DOMAIN в .env}
 
   backup:
     environment:
       PGPASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env}
-
-  caddy:
-    image: caddy:2-alpine
-    container_name: spartan-swim-caddy
-    restart: unless-stopped
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-    depends_on:
-      - app
-    environment:
-      DOMAIN: ${DOMAIN:?Укажите DOMAIN в .env}
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
-
-volumes:
-  caddy-data:
-  caddy-config:

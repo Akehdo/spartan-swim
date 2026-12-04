@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { one, pool, query } from './db.mjs';
 import { fail } from './http.mjs';
 
-/** IP посетителя. За Caddy (TRUST_PROXY=true) — из X-Forwarded-For, иначе адрес соединения. */
+/** IP посетителя. За nginx (TRUST_PROXY=true) — из X-Forwarded-For, иначе адрес соединения. */
 export function clientIp(req) {
   if (process.env.TRUST_PROXY === 'true') {
     const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
