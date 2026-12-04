@@ -257,3 +257,63 @@ test('renewal: future-dated subscription is not current yet; a backdated visit i
   assert.equal(old.attended, 2, 'отметка задним числом ушла в старый абонемент');
   assert.equal(card.participant.lessons_left, 12);
 });
+
+test('CRM log: one Telegram message per batch, visits folded per group, cursor kept until delivery', { skip }, async () => {
+  const { flushCrmLog } = await import('../server/crm-log.mjs');
+  Object.assign(process.env, { TELEGRAM_BOT_TOKEN: 'test-token', TELEGRAM_CHAT_ID: '-100', TELEGRAM_LOG_CHAT_ID: '' });
+  try {
+    const sent = [];
+    const ok = async (text, _fetch, chat) => { sent.push({ text, chat }); return true; };
+    await flushCrmLog({ send: ok }); // догоняем всё, что сделали предыдущие тесты
+    sent.length = 0;
+
+    const owner = await session('owner', 'owner-test-pass');
+    const make = name => owner('/participants', { method: 'POST', body: { full_name: name, group_id: 'erik-adults-mwf-2100', subscription: { lessons_total: 8, price: 20000 } } });
+    const a = (await make('Журнал Первый')).data.participant;
+    const b = (await make('Журнал Второй')).data.participant;
+    for (const p of [a, b]) await owner(`/participants/${p.id}/attend`, { method: 'POST', body: { date: today() } });
+    await owner('/payments', { method: 'POST', body: { participant_id: a.id, amount: 20000, method: 'kaspi' } });
+
+    // Telegram недоступен: ничего не теряется, курсор стоит на месте.
+    await assert.rejects(flushCrmLog({ send: async () => false }));
+    assert.equal(await flushCrmLog({ send: ok }), 1, 'всё одним сообщением');
+    const [{ text, chat }] = sent;
+    assert.equal(chat, '-100', 'без TELEGRAM_LOG_CHAT_ID — в чат заявок');
+    assert.match(text, /^📋 CRM · SPARTAN SWIM/);
+    assert.match(text, /🔑 Вход в CRM: .+ \(владелец\)/);
+    assert.match(text, /👤 Новый участник: Журнал Первый/);
+    assert.match(text, /🎫 Абонемент на 8 занятий · 20\s000 ₸ · Журнал Второй/);
+    assert.match(text, /✅ Отмечено посещений: 2 · Взрослые 21:00 · Пн\/Ср\/Пт · \d{2}\.\d{2}\.\d{4} — /);
+    assert.match(text, /💰 Оплата 20\s000 ₸ \(Kaspi\) · Журнал Первый/);
+    assert.equal(await flushCrmLog({ send: ok }), 0, 'повторно не шлётся');
+
+    process.env.TELEGRAM_LOG_CHAT_ID = 'off';
+    await owner(`/participants/${a.id}`, { method: 'PATCH', body: { comment: 'выключено' } });
+    assert.equal(await flushCrmLog({ send: ok }), 0);
+    process.env.TELEGRAM_LOG_CHAT_ID = '-200';
+    await owner(`/participants/${a.id}`, { method: 'PATCH', body: { status: 'paused' } });
+    await flushCrmLog({ send: ok });
+    assert.equal(sent.at(-1).chat, '-200');
+    assert.doesNotMatch(sent.at(-1).text, /комментарий/, 'пока журнал был выключен — не копится');
+    assert.match(sent.at(-1).text, /✏️ Журнал Первый: статус → пауза/);
+  } finally {
+    Object.assign(process.env, { TELEGRAM_BOT_TOKEN: '', TELEGRAM_CHAT_ID: '', TELEGRAM_LOG_CHAT_ID: '' });
+  }
+});
+
+test('CRM log: a lockout after password guessing is logged once', { skip }, async () => {
+  const attempt = () => fetch(`${base}/api/crm/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: 'guess', password: 'nope-nope' }) });
+  for (let i = 0; i < 12; i++) await attempt();
+  const rows = (await pool.query("SELECT details FROM audit_log WHERE action = 'user.login_blocked' AND details->>'login' = 'guess'")).rows;
+  assert.equal(rows.length, 1);
+});
+
+test('CRM log rendering splits long batches under the Telegram limit', async () => {
+  const { chunk } = await import('../server/crm-log.mjs');
+  const lines = Array.from({ length: 200 }, (_, i) => `12:00 ✅ строка ${i} ${'x'.repeat(40)}`);
+  const messages = chunk(lines);
+  assert.ok(messages.length > 1);
+  assert.ok(messages.every(m => m.length <= 3800 && m.startsWith('📋 CRM · SPARTAN SWIM')));
+  assert.equal(messages.join('\n').match(/строка/g).length, 200);
+  assert.deepEqual(chunk([]), []);
+});

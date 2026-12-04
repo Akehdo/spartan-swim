@@ -2,6 +2,7 @@ import { createApp } from './app.mjs';
 import { pool } from './db.mjs';
 import { seed } from './seed.mjs';
 import { retryNotifications } from './telegram.mjs';
+import { flushCrmLog } from './crm-log.mjs';
 import { cleanupLimits } from './limits.mjs';
 
 const port = Number(process.env.PORT || 4180);
@@ -36,9 +37,20 @@ const retry = setInterval(() => {
   cleanupLimits().catch(error => console.error('[limits]', error.message));
 }, 5 * 60 * 1000);
 
+// Раз в минуту: новые записи журнала CRM одним сообщением в Telegram.
+let logError = '';
+const crmLog = setInterval(() => {
+  flushCrmLog().then(() => { logError = ''; }).catch(error => {
+    // Одна строка в лог на серию одинаковых ошибок, а не каждую минуту.
+    if (error.message !== logError) console.error('[crm-log]', error.message);
+    logError = error.message;
+  });
+}, 60 * 1000);
+
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
     clearInterval(retry);
+    clearInterval(crmLog);
     server.close(() => pool.end().then(() => process.exit(0)));
   });
 }
