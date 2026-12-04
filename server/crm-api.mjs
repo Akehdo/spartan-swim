@@ -1,4 +1,4 @@
-import { audit, one, query, tx } from './db.mjs';
+import { audit, one, pool, query, tx } from './db.mjs';
 import { can, createSession, currentUser, destroySession, hashPassword, requireAuth, requireRole, validPassword, verifyPassword } from './auth.mjs';
 import { fail } from './http.mjs';
 import { PUBLIC_SETTING_KEYS } from './public-api.mjs';
@@ -475,7 +475,7 @@ async function dashboard(user) {
   const recentParams = [];
   const recent = await query(`SELECT l.id, l.action, l.details, l.created_at, u.name AS user_name, p.id AS participant_id, p.full_name
     FROM audit_log l LEFT JOIN users u ON u.id = l.user_id LEFT JOIN participants p ON p.id = l.participant_id
-    WHERE ${can.seeAll(user) ? 'true' : `l.participant_id IS NOT NULL AND ${participantScope(user, recentParams)}`}
+    WHERE l.action <> 'user.login' AND ${can.seeAll(user) ? 'true' : `l.participant_id IS NOT NULL AND ${participantScope(user, recentParams)}`}
     ORDER BY l.created_at DESC, l.id DESC LIMIT 15`, recentParams);
   const todayGroups = await listGroups(user).then(groups => groups.filter(group => group.active && group.days.includes(weekday())));
   return { stats, recent: can.finance(user) ? recent : recent.filter(row => !row.action.startsWith('payment')), todayGroups };
@@ -636,12 +636,15 @@ export function mountCrm(router) {
     const user = await one('SELECT * FROM users WHERE login = $1 AND active', [login]);
     // Одинаковый ответ для неизвестного логина и неверного пароля.
     if (!user || !await verifyPassword(password, user.password_hash)) {
-      await hit('login-fail', login, 15);
-      await hit('login-fail-ip', ip, 15);
+      const byLogin = await hit('login-fail', login, 15);
+      const byIp = await hit('login-fail-ip', ip, 15);
+      // В журнал (и Telegram) — один раз, в момент блокировки.
+      if (byLogin === 10 || byIp === 30) await audit(pool, null, 'user.login_blocked', 'user', null, { login, ip, reason: byLogin === 10 ? 'login' : 'ip' });
       await new Promise(resolve => setTimeout(resolve, 400));
       fail(401, 'BAD_LOGIN', 'Неверный логин или пароль.');
     }
     await reset('login-fail', login);
+    await audit(pool, user, 'user.login', 'user', user.id, { login: user.login, ip });
     res.setHeader('Set-Cookie', await createSession(user.id));
     return { ok: true, user: userPublic(user) };
   });

@@ -4,11 +4,11 @@ import { distanceLabel } from '../src/events-data.js';
 
 const configured = () => Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID);
 
-export async function sendTelegram(text, fetchImpl = fetch) {
+export async function sendTelegram(text, fetchImpl = fetch, chatId = process.env.TELEGRAM_CHAT_ID) {
   try {
     const response = await fetchImpl(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: process.env.TELEGRAM_CHAT_ID, text, link_preview_options: { is_disabled: true } }),
+      body: JSON.stringify({ chat_id: chatId, text, link_preview_options: { is_disabled: true } }),
       signal: AbortSignal.timeout(10000),
     });
     const body = await response.json().catch(() => ({}));

@@ -67,6 +67,8 @@ export function describeAction(entry) {
     case 'participant.update': return `изменил: ${Object.keys(d).map(key => FIELD_NAMES[key] || key).join(', ')}`;
     case 'participant.delete': return `удалил участника ${d.full_name}`;
     case 'lead.update': return `заявка → ${d.status}`;
+    case 'user.login': return `вошёл в CRM${d.ip ? ` (IP ${d.ip})` : ''}`;
+    case 'user.login_blocked': return `вход заблокирован на 15 минут: ${d.reason === 'ip' ? `IP ${d.ip}` : `логин «${d.login}»`}`;
     default: return entry.action;
   }
 }
