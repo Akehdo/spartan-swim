@@ -20,7 +20,7 @@ npm run dev
 cp .env.example .env && docker compose up -d --build
 ```
 
-Сайт откроется на `http://127.0.0.1:4180/`, CRM — на `http://127.0.0.1:4180/crm`. На VPS тот же compose с HTTPS: `npm run prod:up`. Подробности, переезд и бэкапы: [docs/CRM.md](docs/CRM.md).
+Сайт откроется на `http://127.0.0.1:4180/`, CRM — на `http://127.0.0.1:4180/crm`. На VPS — тот же compose за nginx с HTTPS: `deploy/setup-server.sh`. Подробности, переезд и бэкапы: [docs/CRM.md](docs/CRM.md).
 
 ## Запись и редактирование
 

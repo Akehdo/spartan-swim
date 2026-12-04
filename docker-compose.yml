@@ -1,6 +1,6 @@
 # Всё приложение: docker compose up -d --build
 #   Сайт: http://127.0.0.1:4180/   CRM: http://127.0.0.1:4180/crm
-# На VPS добавьте HTTPS: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# На VPS: deploy/setup-server.sh (compose + nginx + HTTPS)
 name: spartan-swim
 
 # Логи Docker на Linux по умолчанию растут без ограничений — держим до 3×10 МБ на сервис.

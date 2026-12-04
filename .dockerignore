@@ -12,4 +12,3 @@ docs
 google-apps-script
 *.md
 docker-compose*.yml
-Caddyfile

@@ -43,7 +43,7 @@
 | `db` | PostgreSQL 17, данные в томе `spartan-db` |
 | `app` | Node: сайт, CRM и API. При старте сам применяет миграции и создаёт справочники и владельца, если их нет |
 | `backup` | Раз в сутки делает `pg_dump` в `./backups`, хранит 30 последних копий |
-| `caddy` | Только на VPS (`docker-compose.prod.yml`): HTTPS с автоматическим сертификатом |
+| nginx | Только на VPS, ставится на сам сервер (не в Docker): HTTPS через certbot, проксирует на `127.0.0.1:4180` |
 
 ```sh
 cp .env.example .env              # задайте OWNER_PASSWORD и POSTGRES_PASSWORD
@@ -114,21 +114,19 @@ Telegram-уведомления о заявках включаются пере�
 
 > **Где арендовать.** В CRM хранятся ФИО, телефоны и даты рождения, в том числе детей. Закон РК «О персональных данных и их защите» требует хранить такие данные граждан Казахстана на серверах в Казахстане. Берите VPS у казахстанского провайдера с дата-центром в РК. Окончательно этот вопрос лучше сверить с юристом.
 
-1. Установите Docker: `curl -fsSL https://get.docker.com | sh`.
-2. В DNS домена направьте записи `A` для `домен` и `www.домен` на IP сервера. Откройте порты 80 и 443.
-3. Скопируйте проект (`git clone https://github.com/Akehdo/spartan-swim.git`) и создайте `.env` из `.env.example`:
-   - `DOMAIN` — ваш домен;
-   - `POSTGRES_PASSWORD` — только латиница и цифры, например `openssl rand -hex 24`. Без него prod-режим не запустится. Пароль применяется один раз, при создании базы, и позже через `.env` не меняется;
-   - `OWNER_PASSWORD` — пароль владельца CRM;
-   - при необходимости `TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID`.
-4. Запустите:
+Всё делает скрипт `deploy/setup-server.sh`: ставит Docker, nginx и certbot, создаёт `.env` со случайными паролями, поднимает контейнеры, настраивает nginx (`deploy/nginx/spartan-swim.conf`) и выпускает сертификат Let's Encrypt.
+
+1. В DNS домена направьте запись `A` для `домен` на IP сервера, `www` — `CNAME` на `домен`. Откройте порты 80 и 443.
+2. Скопируйте проект в `/opt/spartan-swim` (`git clone https://github.com/Akehdo/spartan-swim.git /opt/spartan-swim`).
+3. Запустите от root:
    ```sh
-   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+   cd /opt/spartan-swim && DOMAIN=домен EMAIL=почта@для.letsencrypt bash deploy/setup-server.sh
    ```
-5. Откройте `https://домен/` и `https://домен/crm`. Сертификат Caddy выпускает сам за минуту.
+   Скрипт напечатает пароль владельца CRM (логин `owner`). Он же лежит в `/opt/spartan-swim/.env`. Если `.env` уже есть, скрипт его не трогает: тогда в нём должны быть `DOMAIN`, `POSTGRES_PASSWORD` (только латиница и цифры; применяется один раз, при создании базы) и `OWNER_PASSWORD`. Telegram — `TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID`.
+4. Откройте `https://домен/` и `https://домен/crm`. Сертификат продлевается сам (`certbot.timer`).
 
 В prod-режиме:
-- наружу открыты только 80 и 443 у Caddy, а Postgres и Node доступны только внутри Docker;
+- наружу открыты только 80 и 443 у nginx; Node слушает только `127.0.0.1:4180`, Postgres доступен только внутри Docker;
 - cookie входа идут с флагом `Secure`, ссылки canonical и og:url указывают на `DOMAIN`;
 - вход блокируется на 15 минут после 10 неверных паролей на логин или 30 с одного IP;
 - с одного IP принимается не больше 20 заявок в час;
@@ -170,7 +168,7 @@ Telegram-уведомления о заявках включаются пере�
 
 | Задача | Команда на VPS |
 | --- | --- |
-| Обновить код | `git pull && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build` (миграции применятся сами) |
+| Обновить код | `git pull && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build` (миграции применятся сами). Или заново `deploy/setup-server.sh` |
 | Логи | `docker compose logs -f app` |
 | Забыли пароль владельца | `docker compose exec app node server/reset-password.mjs owner` — напечатает новый пароль |
 | Копия базы вне очереди | `docker compose exec -T db pg_dump -U spartan -d spartan --clean --if-exists > spartan.sql` |
